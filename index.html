@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kül ve Mürekkep — Karanlık Orman</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05090d;font-family:Georgia,serif;color:#eee}
+#game{position:fixed;inset:0}canvas{display:block}
+#overlay{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,rgba(9,17,24,.62),rgba(1,4,7,.94));z-index:5}
+.panel{width:min(620px,92vw);padding:34px 38px;border:1px solid #a18b61;background:linear-gradient(145deg,rgba(17,25,29,.97),rgba(5,9,13,.98));box-shadow:0 20px 90px #000;text-align:center}
+h1{font-size:clamp(34px,6vw,58px);font-weight:normal;letter-spacing:3px;margin:0 0 8px;color:#d8c49a;text-shadow:0 0 22px #8b542d}
+.sub{color:#9ca8a8;letter-spacing:3px;text-transform:uppercase;font:11px Arial;margin-bottom:24px}
+p{line-height:1.6;color:#c5c8c5;font-size:15px}
+button,select{background:#27352f;color:#e8dfc8;border:1px solid #a18b61;padding:12px 20px;font:14px Georgia;cursor:pointer}
+button:hover{background:#405448}#start{margin-top:14px;min-width:190px;font-size:16px}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:3;display:none}
+#cross{position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);opacity:.8}
+#cross:before,#cross:after{content:"";position:absolute;background:#e6dfc9;box-shadow:0 0 5px #d6a75c}
+#cross:before{width:1px;height:18px;left:8px}#cross:after{height:1px;width:18px;top:8px}
+#top{position:absolute;left:26px;top:22px;color:#d8c49a;text-shadow:0 2px 6px #000;font-size:15px;letter-spacing:1px}
+#objective{position:absolute;right:28px;top:24px;text-align:right;color:#e6d19b;text-shadow:0 2px 8px #000;font:13px Arial;letter-spacing:1px}
+#arrow{font-size:34px;display:inline-block;vertical-align:middle;margin-right:8px;filter:drop-shadow(0 0 8px #e5b34f)}
+#bottom{position:absolute;left:26px;bottom:24px;color:#d5d0c1;font:12px Arial;text-shadow:0 2px 6px #000}
+#health{width:190px;height:7px;background:#332a27;border:1px solid #85705b;margin-top:8px}
+#healthbar{height:100%;width:100%;background:linear-gradient(90deg,#8c2924,#d5a05c)}
+#hint{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);color:#d9d1bf;font:12px Arial;text-shadow:0 2px 6px #000;white-space:nowrap}
+#toast{position:absolute;top:22%;left:50%;transform:translateX(-50%);color:#f0d69a;font-size:18px;text-shadow:0 2px 8px #000;opacity:0;transition:opacity .3s}
+#pause{position:fixed;inset:0;display:none;place-items:center;background:#020609aa;z-index:4;color:#e6d19b;text-align:center;font-size:24px}
+.small{font:12px Arial;color:#9ca8a8}
+#quality{margin-left:8px}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="overlay"><div class="panel">
+  <div class="sub">Birinci şahıs büyücülük macerası</div>
+  <h1>KÜL VE MÜREKKEP</h1>
+  <p>Ormanın içindeki eski akademinin sınırlarında bir şeyler uyanıyor. Asa'nı hazırla, izleri takip et ve karanlığın içindeki yaratıkları alt et.</p>
+  <p><b>W A S D</b> hareket · <b>Fare</b> bakış · <b>Sol tık</b> büyü · <b>Shift</b> koş · <b>Space</b> zıpla · <b>ESC</b> menü</p>
+  <label class="small">Görüntü kalitesi</label><select id="quality"><option value="high">Yüksek</option><option value="medium">Orta</option><option value="low">Düşük</option></select>
+  <br><button id="start">MACERAYA BAŞLA</button>
+  <p class="small">Bu, tarayıcıda çalışan erken oynanabilir prototiptir. İlk açılışta internet bağlantısı gerekir (3D motoru yüklemek için).</p>
+</div></div>
+<div id="hud">
+  <div id="top">KÜL VE MÜREKKEP <span class="small">/ ORMAN SINIRI</span></div>
+  <div id="objective"><span id="arrow">➤</span><span id="objectiveText">Eski sunağa ulaş</span><br><span class="small" id="distance">Hedef: 120 m</span></div>
+  <div id="cross"></div>
+  <div id="bottom">CAN <div id="health"><div id="healthbar"></div></div><div style="margin-top:8px">ASÂ: <span id="spellcount">∞</span></div></div>
+  <div id="hint">Sol tık: Büyü fırlat</div><div id="toast"></div>
+</div>
+<div id="pause"><div>OYUN DURAKLATILDI<br><span class="small">Devam etmek için ekrana tıkla · ESC ile fareyi serbest bırak</span></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const host=document.getElementById('game');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x101a20); scene.fog=new THREE.FogExp2(0x101a20,.012);
+const camera=new THREE.PerspectiveCamera(92,innerWidth/innerHeight,.1,650);
+camera.rotation.order='YXZ'; camera.position.set(0,2,12);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;host.appendChild(renderer.domElement);
+
+const hemi=new THREE.HemisphereLight(0x9bb2c1,0x17130f,1.45);scene.add(hemi);
+const moon=new THREE.DirectionalLight(0xb9d2e4,2.0);moon.position.set(-35,55,20);moon.castShadow=true;moon.shadow.mapSize.set(1024,1024);scene.add(moon);
+const warm=new THREE.PointLight(0xff9b4a,2.4,38);warm.position.set(0,5,-16);scene.add(warm);
+
+const mat=(color,roughness=.9,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
+const groundMat=mat(0x202923), stone=mat(0x555b59), darkStone=mat(0x303a3b), bark=mat(0x30251e), leaf=mat(0x172c25), moss=mat(0x354334), gold=mat(0x9b7040,.42,.6);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(500,500),groundMat);floor.rotation.x=-Math.PI/2;floor.position.y=-.12;floor.receiveShadow=true;scene.add(floor);
+
+// Slightly uneven forest floor patches
+for(let i=0;i<95;i++){const g=new THREE.Mesh(new THREE.CircleGeometry(THREE.MathUtils.randFloat(1.2,4),7),mat(i%2?0x263329:0x302d24));g.rotation.x=-Math.PI/2;g.position.set(THREE.MathUtils.randFloatSpread(180),-.105,THREE.MathUtils.randFloat(-150,45));g.receiveShadow=true;scene.add(g)}
+// Trees with layered crowns, distributed away from the path
+function tree(x,z,s=1){
+ const group=new THREE.Group();group.position.set(x,0,z);group.scale.setScalar(s);
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.55,6,7),bark);trunk.position.y=3;trunk.castShadow=true;group.add(trunk);
+ for(let j=0;j<3;j++){const crown=new THREE.Mesh(new THREE.ConeGeometry(2.4-j*.35,4.4,7),j===1?moss:leaf);crown.position.y=5.1+j*1.65;crown.castShadow=true;group.add(crown)}
+ scene.add(group);
+}
+for(let z=-145;z<35;z+=9){for(let x=-75;x<=75;x+=9){if(Math.abs(x)<9 && z>-35)continue;if(Math.random()>.18)tree(x+THREE.MathUtils.randFloatSpread(4),z+THREE.MathUtils.randFloatSpread(4),THREE.MathUtils.randFloat(.7,1.5))}}
+// Rocks, roots and glowing fungi
+for(let i=0;i<110;i++){let x=THREE.MathUtils.randFloatSpread(130),z=THREE.MathUtils.randFloat(-140,35);if(Math.abs(x)<7&&z>-40)continue;let r=THREE.MathUtils.randFloat(.3,1.5);let m=new THREE.Mesh(new THREE.DodecahedronGeometry(r,0),i%3?darkStone:moss);m.position.set(x,r*.35,z);m.scale.y=THREE.MathUtils.randFloat(.4,1);m.rotation.set(Math.random(),Math.random(),Math.random());m.castShadow=true;m.receiveShadow=true;scene.add(m)}
+for(let i=0;i<32;i++){let x=THREE.MathUtils.randFloatSpread(100),z=THREE.MathUtils.randFloat(-100,15);if(Math.abs(x)<8)continue;let f=new THREE.Mesh(new THREE.SphereGeometry(.12,8,8),new THREE.MeshBasicMaterial({color:0x69b7a2}));f.position.set(x,.18,z);scene.add(f);let l=new THREE.PointLight(0x4dbda4,.35,4);l.position.copy(f.position);scene.add(l)}
+
+// Ruined academy gate and distant sanctuary
+function tower(x,z,h=17){const base=new THREE.Mesh(new THREE.CylinderGeometry(3.4,4,h,8),stone);base.position.set(x,h/2,z);base.castShadow=true;base.receiveShadow=true;scene.add(base);const roof=new THREE.Mesh(new THREE.ConeGeometry(4.2,5,8),darkStone);roof.position.set(x,h+2.5,z);roof.castShadow=true;scene.add(roof);for(let k=0;k<4;k++){let w=new THREE.Mesh(new THREE.BoxGeometry(.55,2,.45),gold);w.position.set(x+Math.cos(k*Math.PI/2)*3.1,h*.58,z+Math.sin(k*Math.PI/2)*3.1);scene.add(w)}}
+for(let x of [-13,13])tower(x,-48,16);
+const wall=new THREE.Mesh(new THREE.BoxGeometry(31,7,2),stone);wall.position.set(0,3.5,-48);wall.castShadow=true;scene.add(wall);
+const gate=new THREE.Mesh(new THREE.BoxGeometry(7,6,2.4),mat(0x171b1c));gate.position.set(0,2.8,-46.8);scene.add(gate);
+tower(-8,-120,27);tower(8,-120,27);
+const sanct=new THREE.Mesh(new THREE.CylinderGeometry(7,9,2,10),darkStone);sanct.position.set(0,1,-120);sanct.castShadow=true;scene.add(sanct);
+const rune=new THREE.Mesh(new THREE.TorusGeometry(4.3,.12,8,64),new THREE.MeshBasicMaterial({color:0xe4ad58}));rune.rotation.x=Math.PI/2;rune.position.set(0,2.1,-120);scene.add(rune);
+const flame=new THREE.PointLight(0xffa34d,3,28);flame.position.set(0,5,-120);scene.add(flame);
+const altar=new THREE.Mesh(new THREE.BoxGeometry(2.5,2.2,2.5),stone);altar.position.set(0,2.1,-120);altar.castShadow=true;scene.add(altar);
+
+// Player state
+const player={pos:new THREE.Vector3(0,2,12),yaw:0,pitch:0,velY:0,health:100};
+const keys={};let locked=false,started=false,won=false;const enemies=[],spells=[],particles=[];
+const monsterMat=mat(0x252a29,.65),hornMat=mat(0x4a3a31),eyeMat=new THREE.MeshBasicMaterial({color:0xff3a1f});
+function monster(x,z){
+ const g=new THREE.Group();g.position.set(x,0,z);
+ const body=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),monsterMat);body.scale.set(1.05,.72,1.55);body.position.y=1.25;body.castShadow=true;g.add(body);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.62,14,12),monsterMat);head.position.set(0,1.55,-1.25);head.scale.set(1,.85,.9);head.castShadow=true;g.add(head);
+ for(let side of [-1,1]){
+  const horn=new THREE.Mesh(new THREE.ConeGeometry(.2,1.25,7),hornMat);horn.position.set(side*.38,2.25,-1.15);horn.rotation.z=side*-.55;horn.rotation.x=-.22;g.add(horn);
+  const eye=new THREE.Mesh(new THREE.SphereGeometry(.105,8,8),eyeMat);eye.position.set(side*.3,1.68,-1.78);g.add(eye);
+  for(let leg=0;leg<2;leg++){const limb=new THREE.Mesh(new THREE.CylinderGeometry(.16,.22,.9,7),monsterMat);limb.position.set(side*.72,.55,leg?-.8:.75);limb.rotation.x=leg?-.25:.25;limb.castShadow=true;g.add(limb)}
+  const spike=new THREE.Mesh(new THREE.ConeGeometry(.17,.75,6),hornMat);spike.position.set(side*.72,1.75,.2);spike.rotation.z=side*-1.1;g.add(spike);
+ }
+ scene.add(g);enemies.push({group:g,hp:3,alive:true,attack:0,phase:Math.random()*6});
+}
+monster(-9,-26);monster(10,-67);monster(-15,-91);monster(6,-105);
+const objective=new THREE.Vector3(0,0,-120);
+
+function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.style.opacity=1;clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>el.style.opacity=0,2200)}
+function updateHUD(){document.getElementById('healthbar').style.width=player.health+'%';let d=player.pos.distanceTo(objective);document.getElementById('distance').textContent='Hedef: '+Math.round(d)+' m';document.getElementById('arrow').style.transform=`rotate(${Math.atan2(objective.x-player.pos.x,-objective.z+player.pos.z)-player.yaw}rad)`;}
+function castSpell(){
+ const dir=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation).normalize();
+ const orb=new THREE.Mesh(new THREE.SphereGeometry(.19,12,12),new THREE.MeshBasicMaterial({color:0x78d9ff}));
+ orb.position.copy(camera.position).addScaledVector(dir,.8);scene.add(orb);
+ const glow=new THREE.PointLight(0x42bfff,2,5);orb.add(glow);spells.push({mesh:orb,dir,life:2.4});
+ for(let i=0;i<7;i++){const p=new THREE.Mesh(new THREE.SphereGeometry(.045,6,6),new THREE.MeshBasicMaterial({color:0xb5eaff}));p.position.copy(orb.position);scene.add(p);particles.push({mesh:p,vel:new THREE.Vector3((Math.random()-.5)*1,(Math.random()-.5)*1,(Math.random()-.5)*1),life:.35})}
+}
+function burst(pos){for(let i=0;i<18;i++){const p=new THREE.Mesh(new THREE.SphereGeometry(.07,6,6),new THREE.MeshBasicMaterial({color:i%2?0x72dfff:0xffbd69}));p.position.copy(pos);scene.add(p);particles.push({mesh:p,vel:new THREE.Vector3((Math.random()-.5)*5,Math.random()*4,(Math.random()-.5)*5),life:.65})}}
+function startGame(){document.getElementById('overlay').style.display='none';document.getElementById('hud').style.display='block';started=true;renderer.domElement.requestPointerLock()}
+document.getElementById('start').onclick=()=>{
+ const q=document.getElementById('quality').value;renderer.setPixelRatio(Math.min(devicePixelRatio,q==='high'?1.7:q==='medium'?1.25:1));moon.shadow.mapSize.set(q==='high'?1024:q==='medium'?512:256);startGame()
+};
+renderer.domElement.addEventListener('click',()=>{if(started&&!locked)renderer.domElement.requestPointerLock();else if(locked)castSpell()});
+document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;document.getElementById('pause').style.display=started&&!locked?'grid':'none'});
+document.addEventListener('mousemove',e=>{if(!locked)return;player.yaw-=e.movementX*.0021;player.pitch-=e.movementY*.0018;player.pitch=THREE.MathUtils.clamp(player.pitch,-1.48,1.48)});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Escape'&&locked)document.exitPointerLock()});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+document.addEventListener('mousedown',e=>{if(e.button===0&&locked)castSpell()});
+document.getElementById('pause').addEventListener('click',()=>renderer.domElement.requestPointerLock());
+let last=performance.now(),walk=0;
+function animate(now){
+ requestAnimationFrame(animate);let dt=Math.min((now-last)/1000,.04);last=now;
+ if(started&&locked&&!won){
+  const forward=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
+  const right=new THREE.Vector3(Math.cos(player.yaw),0,-Math.sin(player.yaw));
+  let move=new THREE.Vector3();if(keys.KeyW)move.add(forward);if(keys.KeyS)move.sub(forward);if(keys.KeyD)move.add(right);if(keys.KeyA)move.sub(right);
+  if(move.lengthSq())move.normalize().multiplyScalar((keys.ShiftLeft?10:6)*dt);
+  player.pos.add(move);player.pos.x=THREE.MathUtils.clamp(player.pos.x,-95,95);player.pos.z=THREE.MathUtils.clamp(player.pos.z,-155,35);
+  if(keys.Space&&player.pos.y<=2.01)player.velY=7;
+  player.velY-=18*dt;player.pos.y+=player.velY*dt;if(player.pos.y<2){player.pos.y=2;player.velY=0}
+  walk+=dt*(move.lengthSq()?10:2);
+  camera.position.set(player.pos.x,player.pos.y+Math.sin(walk)*.035,player.pos.z);camera.rotation.set(player.pitch,player.yaw,0);
+  for(const e of enemies){if(!e.alive)continue;const to=new THREE.Vector3(player.pos.x-e.group.position.x,0,player.pos.z-e.group.position.z);const d=to.length();if(d>2.4&&d<38){to.normalize();e.group.position.addScaledVector(to,dt*(d<9?2.4:1.25));e.group.rotation.y=Math.atan2(-to.x,-to.z)}e.group.position.y=Math.sin(now*.003+e.phase)*.06;if(d<2.5){e.attack-=dt;if(e.attack<=0){player.health=Math.max(0,player.health-8);e.attack=1.1;showToast('Yaratık sana saldırdı!');if(player.health<=0){player.health=100;player.pos.set(0,2,12);showToast('Gücünü toparladın. Dikkatli ol!')}}}}
+  for(let i=spells.length-1;i>=0;i--){const s=spells[i];s.mesh.position.addScaledVector(s.dir,26*dt);s.life-=dt;let hit=false;for(const e of enemies){if(!e.alive)continue;if(s.mesh.position.distanceTo(e.group.position.clone().add(new THREE.Vector3(0,1.3,0)))<1.65){e.hp--;hit=true;burst(s.mesh.position);if(e.hp<=0){e.alive=false;scene.remove(e.group);showToast('Karanlık yaratık yok edildi')}break}}if(hit||s.life<=0){scene.remove(s.mesh);spells.splice(i,1)}}
+  for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.mesh.position.addScaledVector(p.vel,dt);p.vel.y-=3*dt;p.life-=dt;if(p.life<=0){scene.remove(p.mesh);particles.splice(i,1)}}
+  if(player.pos.distanceTo(objective)<7){won=true;showToast('Eski sunağa ulaştın. Bu bölüm tamamlandı!');document.getElementById('objectiveText').textContent='Bölüm tamamlandı'}
+  updateHUD();
+ }
+ renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
